@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         QOJ CCPC Enhancer
 // @namespace    https://github.com/RuBP135/qoj-ccpc-enhancer
-// @version      0.2.0
+// @version      0.2.0.15
 // @author       RuBP135
 // @supportURL   https://github.com/RuBP135/qoj-ccpc-enhancer/issues
 // @license      MIT
@@ -10,3 +10,4 @@
 // @run-at       document-start
 // @grant        none
 // ==/UserScript==
+

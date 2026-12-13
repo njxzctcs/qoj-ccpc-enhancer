@@ -1,3 +1,5 @@
+import { isUnofficialTeam } from "./team-types.js";
+
 export function isProblemSolved(problemScore) {
     const score = problemScore?.[0];
     const maxScore = problemScore?.[4];
@@ -17,13 +19,26 @@ export function isValidSubmissionId(submissionId) {
     return Number.isSafeInteger(submissionId) && submissionId > 0;
 }
 
+export function getSubmissionCount(problemScore) {
+    const submissionBase = problemScore?.[3];
+    if (!Number.isSafeInteger(submissionBase) || submissionBase < 0) {
+        return null;
+    }
+
+    const count = submissionBase + 1;
+    return Number.isSafeInteger(count) ? count : null;
+}
+
 export const defaultRevealPercentage = 20;
 
 export function isValidRevealPercentage(percentage) {
     return Number.isFinite(percentage) && percentage > 0 && percentage <= 100;
 }
 
-export function getProblemStates(standingsData, { need = null, percentage = defaultRevealPercentage } = {}) {
+export function getProblemStates(
+    standingsData,
+    { need = null, percentage = defaultRevealPercentage, excludeUnofficial = false } = {},
+) {
     if (need !== null && (!Number.isSafeInteger(need) || need <= 0)) {
         throw new RangeError("need 必须为正整数或 null");
     }
@@ -33,10 +48,13 @@ export function getProblemStates(standingsData, { need = null, percentage = defa
     }
 
     const { standings, score, problems, problemLabels } = standingsData;
-    const ratioThreshold = percentage === null ? null : Math.floor(standings.length * percentage / 100);
+    const revealStandings = excludeUnofficial
+        ? standings.filter((row) => !isUnofficialTeam(row[2]))
+        : standings;
+    const ratioThreshold = percentage === null ? null : Math.floor(revealStandings.length * percentage / 100);
 
     return problems.map((id, index) => {
-        const passedCount = standings.reduce((count, row) => {
+        const passedCount = revealStandings.reduce((count, row) => {
             const problemScore = score[row[2][0]]?.[index];
             return count + (isProblemSolved(problemScore) ? 1 : 0);
         }, 0);
@@ -67,3 +85,4 @@ export function sortHeaderProblems(problemStates) {
         return left.index - right.index;
     });
 }
+

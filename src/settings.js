@@ -1,9 +1,15 @@
 import { defaultRevealPercentage, isValidRevealPercentage } from "./domain/problems.js";
 
-const settingsStoreKey = "qoj-ccpc-enhancer:settings";
+const settingsStoreKey = "qoj-ccpc-enhancer-test:settings";
+export const defaultRefreshIntervalSeconds = 60;
+export const maxRefreshIntervalSeconds = Math.floor(2_147_483_647 / 1000);
+
+export function isValidRefreshInterval(seconds) {
+    return Number.isSafeInteger(seconds) && seconds >= 1 && seconds <= maxRefreshIntervalSeconds;
+}
 
 function getSettingsKey(id) {
-    return `qoj-ccpc-enhancer:contest:${id}`;
+    return `qoj-ccpc-enhancer-test:contest:${id}`;
 }
 
 function isRecord(value) {
@@ -15,11 +21,15 @@ function normalizeSettings(settings, enabledByDefault = false) {
     const validNeed = need === null || (Number.isSafeInteger(need) && need > 0);
     const percentage = settings?.percentage;
     const validPercentage = percentage === null || isValidRevealPercentage(percentage);
+    const refreshIntervalSeconds = settings?.refreshIntervalSeconds;
 
     return {
         enabled: settings?.enabled === undefined ? enabledByDefault : settings.enabled === true,
         need: validNeed ? need : null,
         percentage: validPercentage ? percentage : defaultRevealPercentage,
+        refreshIntervalSeconds: isValidRefreshInterval(refreshIntervalSeconds)
+            ? refreshIntervalSeconds
+            : defaultRefreshIntervalSeconds,
     };
 }
 
@@ -88,6 +98,10 @@ function validateSettings(settings) {
         throw new RangeError("percentage 必须为大于 0 且不超过 100 的数字或 null");
     }
 
+    if (settings.refreshIntervalSeconds !== undefined && !isValidRefreshInterval(settings.refreshIntervalSeconds)) {
+        throw new RangeError("刷新间隔必须为有效的正整数秒数");
+    }
+
     return normalizeSettings(settings);
 }
 
@@ -135,3 +149,4 @@ export function saveSettingsEditorState(id, updatedSettings) {
 
     return { ...(updatedSettings.source === "contest" ? contestSettings : globalSettings) };
 }
+

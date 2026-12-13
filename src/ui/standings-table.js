@@ -1,11 +1,13 @@
 import {
     getProblemStates,
+    getSubmissionCount,
     isProblemSolved,
     isValidAcTime,
     isValidSubmissionId,
     sortHeaderProblems,
 } from "../domain/problems.js";
 import { sortTeamProblems } from "../domain/teams.js";
+import { getDisplayRanks, getVisibleStandings, isUnofficialTeam } from "../domain/team-types.js";
 import { updateUnrevealedNotice } from "./standings-notice.js";
 
 function escapeHtml(value) {
@@ -14,10 +16,11 @@ function escapeHtml(value) {
 }
 
 function getProblemStatistics(standingsData, problemStates) {
-    const statistics = problemStates.map(() => ({ attemptedCount: 0, firstAcceptedAt: null }));
+    const statistics = problemStates.map(() => ({ submissionCount: 0, submissionCountValid: true, firstAcceptedAt: null }));
 
     for (const row of standingsData.standings) {
         const scores = standingsData.score[row[2][0]];
+        const isOfficial = !isUnofficialTeam(row[2]);
 
         for (const problem of problemStates) {
             const record = scores?.[problem.index];
@@ -27,7 +30,14 @@ function getProblemStatistics(standingsData, problemStates) {
             }
 
             const statistic = statistics[problem.index];
-            statistic.attemptedCount++;
+            if (isOfficial) {
+                const count = getSubmissionCount(record);
+                if (count === null || !Number.isSafeInteger(statistic.submissionCount + count)) {
+                    statistic.submissionCountValid = false;
+                } else {
+                    statistic.submissionCount += count;
+                }
+            }
 
             if (isProblemSolved(record) && Number.isFinite(record[1]) && record[1] >= 0) {
                 statistic.firstAcceptedAt =
@@ -69,9 +79,13 @@ function renderHeader(problemStates, context) {
             ? `<a href="/contest/${context.id}/problem/${encodeURIComponent(problem.id)}">${label}</a>`
             : label;
         const status = problem.passedCount > 0 ? "success" : "danger";
-        const attemptedCount = context.statistics[problem.index].attemptedCount;
+        const statistic = context.statistics[problem.index];
+        const submissionCount = statistic.submissionCountValid ? statistic.submissionCount : "N/A";
+        const statistics = problem.revealed
+            ? `<div style="font-size:75%">${problem.passedCount}/${submissionCount}</div>`
+            : "";
 
-        return `<th class="table-${status}" style="width:5em;${getProblemBorderStyle(columnIndex, context)}"><div>${heading}</div><div style="font-size:75%">${problem.passedCount}/${attemptedCount}</div></th>`;
+        return `<th class="table-${status}" style="width:5em;${getProblemBorderStyle(columnIndex, context)}"><div>${heading}</div>${statistics}</th>`;
     }).join("");
 
     return `<tr><th style="width:3em">#</th><th style="width:${context.external ? 60 : 15}em">${escapeHtml(window.uojLocale("username"))}</th>${context.showMedals ? '<th style="width:4em">Medal</th>' : ""}<th style="width:4em">${escapeHtml(window.uojLocale("contests::total score"))}</th>${problemHeaders}</tr>`;
@@ -150,7 +164,7 @@ function renderProblemCell(problem, record, context, isImported, columnIndex) {
     return `<td${cellClass}${cellStyle}><div>${score}</div>${time}</td>`;
 }
 
-function renderTeamRow(row, problemStates, context) {
+function renderTeamRow(row, problemStates, context, displayRank = row[3]) {
     const team = row[2];
     const scores = context.score[team[0]] ?? {};
     const isImported = team[2] === 3;
@@ -168,7 +182,7 @@ function renderTeamRow(row, problemStates, context) {
         renderProblemCell(problem, scores[problem.index], context, isImported, columnIndex),
     ).join("");
 
-    return `<tr${rowClass}><td>${escapeHtml(row[3])}</td><td>${renderTeamName(team)}</td>${medal}${total}${cells}</tr>`;
+    return `<tr${rowClass}><td>${escapeHtml(displayRank)}</td><td>${renderTeamName(team)}</td>${medal}${total}${cells}</tr>`;
 }
 
 export function renderCcpcStandings(contestPage, standingsData, settings) {
@@ -192,6 +206,7 @@ export function renderCcpcStandings(contestPage, standingsData, settings) {
     const problemStates = getProblemStates(standingsData, {
         need: settings.need,
         percentage: settings.percentage,
+        excludeUnofficial: true,
     });
     const context = {
         ...standingsData,
@@ -200,16 +215,26 @@ export function renderCcpcStandings(contestPage, standingsData, settings) {
         revealedProblemCount: problemStates.filter((problem) => problem.revealed).length,
     };
     const header = renderHeader(problemStates, context);
-    const rows = standingsData.standings.map((row) => renderTeamRow(row, problemStates, context));
+    const visibleStandings = getVisibleStandings(
+        standingsData.standings,
+        standingsData.myName,
+        true,
+    );
+    const displayRanks = getDisplayRanks(visibleStandings, true);
+    const rows = visibleStandings.map((row, index) =>
+        renderTeamRow(row, problemStates, context, displayRanks[index]),
+    );
 
     table.long_table(rows, 1, header, (row) => row, {
         table_classes: [
             "table", "table-bordered", "table-striped",
             "table-text-center", "table-vertical-middle", "table-condensed",
         ],
-        page_len: 100,
+        page_len: Math.max(rows.length, 1),
         print_after_table: () => `<div class="text-right text-muted">${escapeHtml(window.uojLocale("contests::n participants", rows.length))}</div>`,
     });
 
     updateUnrevealedNotice(context.revealedProblemCount < problemStates.length);
+    return problemStates;
 }
+

@@ -66,7 +66,7 @@ export function updateUnrevealedNotice(hasUnrevealedProblems) {
     if (notice === null) {
         notice = document.createElement("p");
         notice.id = noticeId;
-        notice.textContent = "*未揭示题号区域的表头为题目统计，而各队记录为独立排序，因此上下不按列对应";
+        notice.textContent = "*未揭示题号区域的各队记录独立排序，因此不按列对应";
     }
 
     const controls = document.querySelector("#input-show_unofficial_mode")?.closest(".checkbox") ?? null;
@@ -83,3 +83,4 @@ export function updateUnrevealedNotice(hasUnrevealedProblems) {
         controls.append(notice);
     }
 }
+

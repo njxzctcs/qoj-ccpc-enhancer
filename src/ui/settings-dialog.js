@@ -1,4 +1,6 @@
 import { defaultRevealPercentage, isValidRevealPercentage } from "../domain/problems.js";
+import { isValidRefreshInterval, maxRefreshIntervalSeconds } from "../settings.js";
+import { authorizeAndTestDesktopNotification } from "./desktop-notifications.js";
 
 const suggestedNeed = 50;
 
@@ -37,6 +39,12 @@ const dialogStyles = `
 
 .qoj-ccpc-settings-dialog .qoj-ccpc-settings-scope {
     margin: 0.4rem 0 1.25rem;
+    color: #68717d;
+    font-size: 0.875rem;
+}
+
+.qoj-ccpc-settings-dialog .qoj-ccpc-enabled-note {
+    margin: 0.5rem 0 0;
     color: #68717d;
     font-size: 0.875rem;
 }
@@ -201,6 +209,8 @@ function createSettingsDraft(settings) {
         needValue: String(settings.need ?? suggestedNeed),
         percentageEnabled: settings.percentage !== null,
         percentageValue: String(settings.percentage ?? defaultRevealPercentage),
+        refreshMinutes: String(Math.floor(settings.refreshIntervalSeconds / 60)),
+        refreshSeconds: String(settings.refreshIntervalSeconds % 60),
     };
 }
 
@@ -208,7 +218,8 @@ function settingsMatch(left, right) {
     return right !== null &&
         left.enabled === right.enabled &&
         left.need === right.need &&
-        left.percentage === right.percentage;
+        left.percentage === right.percentage &&
+        left.refreshIntervalSeconds === right.refreshIntervalSeconds;
 }
 
 export function createSettingsDialog({ onSave }) {
@@ -238,6 +249,16 @@ export function createSettingsDialog({ onSave }) {
                 <input type="checkbox" name="enabled">
                 启用 CCPC 新赛制榜单
             </label>
+            <p class="qoj-ccpc-enabled-note">题号揭示只统计正式队；非正式队仅显示自己。查看自己的队伍请在 QOJ 勾选 Show unofficial。</p>
+            <fieldset>
+                <legend>自动刷新间隔</legend>
+                <div class="qoj-ccpc-condition-row">
+                    <input type="text" name="refreshMinutes" inputmode="numeric" autocomplete="off" aria-label="自动刷新间隔的分钟数">
+                    <span>分钟</span>
+                    <input type="text" name="refreshSeconds" inputmode="numeric" autocomplete="off" aria-label="自动刷新间隔的秒数">
+                    <span>秒</span>
+                </div>
+            </fieldset>
             <fieldset>
                 <legend>固定人数揭示条件</legend>
                 <label>
@@ -269,6 +290,13 @@ export function createSettingsDialog({ onSave }) {
                     <span aria-hidden="true">%</span>
                 </div>
             </fieldset>
+            <fieldset>
+                <legend>通知测试</legend>
+                <div class="qoj-ccpc-condition-row">
+                    <button type="button" data-action="test-desktop">授权并测试桌面通知</button>
+                </div>
+                <p class="qoj-ccpc-enabled-note" data-desktop-status role="status" hidden></p>
+            </fieldset>
             <p class="qoj-ccpc-settings-error" role="alert" hidden></p>
             <footer>
                 <button type="button" data-action="cancel">取消</button>
@@ -286,6 +314,8 @@ export function createSettingsDialog({ onSave }) {
     const globalSourceOption = form.querySelector('[name="settingsSource"][value="global"]');
     const contestSourceOption = form.querySelector('[name="settingsSource"][value="contest"]');
     const enabledInput = form.querySelector('[name="enabled"]');
+    const refreshMinutesInput = form.querySelector('[name="refreshMinutes"]');
+    const refreshSecondsInput = form.querySelector('[name="refreshSeconds"]');
     const disabledOption = form.querySelector('[name="needMode"][value="disabled"]');
     const customOption = form.querySelector('[name="needMode"][value="custom"]');
     const needInput = form.querySelector('[name="needValue"]');
@@ -303,6 +333,8 @@ export function createSettingsDialog({ onSave }) {
         errorMessage.textContent = "";
         needInput.removeAttribute("aria-invalid");
         percentageInput.removeAttribute("aria-invalid");
+        refreshMinutesInput.removeAttribute("aria-invalid");
+        refreshSecondsInput.removeAttribute("aria-invalid");
     }
 
     function updateNeedInput() {
@@ -322,6 +354,8 @@ export function createSettingsDialog({ onSave }) {
             needValue: needInput.value,
             percentageEnabled: percentageCustomOption.checked,
             percentageValue: percentageInput.value,
+            refreshMinutes: refreshMinutesInput.value,
+            refreshSeconds: refreshSecondsInput.value,
         };
     }
 
@@ -330,6 +364,8 @@ export function createSettingsDialog({ onSave }) {
         globalSourceOption.checked = activeSource === "global";
         contestSourceOption.checked = activeSource === "contest";
         enabledInput.checked = draft.enabled;
+        refreshMinutesInput.value = draft.refreshMinutes;
+        refreshSecondsInput.value = draft.refreshSeconds;
         disabledOption.checked = !draft.needEnabled;
         customOption.checked = draft.needEnabled;
         needInput.value = draft.needValue;
@@ -366,6 +402,26 @@ export function createSettingsDialog({ onSave }) {
         const need = draft.needEnabled ? Number(needText) : null;
         const percentageText = draft.percentageValue.trim();
         const percentage = draft.percentageEnabled ? Number(percentageText) : null;
+        const minutesText = draft.refreshMinutes.trim();
+        const secondsText = draft.refreshSeconds.trim();
+        const minutes = Number(minutesText || "0");
+        const seconds = Number(secondsText || "0");
+        const refreshIntervalSeconds = minutes * 60 + seconds;
+
+        if (!/^\d*$/.test(minutesText) || !Number.isSafeInteger(minutes) || minutes < 0) {
+            showDraftError(source, refreshMinutesInput, "请输入非负整数的分钟数。");
+            return null;
+        }
+        if (!/^\d*$/.test(secondsText) || !Number.isSafeInteger(seconds) || seconds < 0) {
+            showDraftError(source, refreshSecondsInput, "请输入非负整数的秒数。");
+            return null;
+        }
+        if (!isValidRefreshInterval(refreshIntervalSeconds)) {
+            const maxMinutes = Math.floor(maxRefreshIntervalSeconds / 60);
+            const maxSeconds = maxRefreshIntervalSeconds % 60;
+            showDraftError(source, refreshSecondsInput, `刷新间隔须为 1 秒至 ${maxMinutes} 分 ${maxSeconds} 秒。`);
+            return null;
+        }
 
         if (draft.needEnabled && (!/^\d+$/.test(needText) || !Number.isSafeInteger(need) || need <= 0)) {
             showDraftError(source, needInput, "请输入有效的正整数。");
@@ -378,7 +434,12 @@ export function createSettingsDialog({ onSave }) {
             return null;
         }
 
-        return { enabled: draft.enabled, need, percentage };
+        return {
+            enabled: draft.enabled,
+            need,
+            percentage,
+            refreshIntervalSeconds,
+        };
     }
 
     globalSourceOption.addEventListener("change", () => {
@@ -397,6 +458,24 @@ export function createSettingsDialog({ onSave }) {
     percentageCustomOption.addEventListener("change", updatePercentageInput);
     form.querySelector('[data-action="cancel"]').addEventListener("click", () => {
         dialog.close();
+    });
+    const testDesktopButton = form.querySelector('[data-action="test-desktop"]');
+    const desktopStatus = form.querySelector('[data-desktop-status]');
+    testDesktopButton.addEventListener("click", async () => {
+        testDesktopButton.disabled = true;
+        try {
+            const result = await authorizeAndTestDesktopNotification();
+            const messages = {
+                sent: "已发送测试通知，请查看系统通知。",
+                denied: "通知权限未允许，请在 QOJ 网站设置中允许通知后重试。",
+                unsupported: "当前浏览器不支持桌面通知。",
+                failed: "发送测试通知失败，请检查浏览器和系统通知设置。",
+            };
+            desktopStatus.textContent = messages[result];
+            desktopStatus.hidden = false;
+        } finally {
+            testDesktopButton.disabled = false;
+        }
     });
 
     form.addEventListener("submit", (event) => {
@@ -459,3 +538,4 @@ export function createSettingsDialog({ onSave }) {
         },
     };
 }
+

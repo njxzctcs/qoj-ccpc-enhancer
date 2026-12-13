@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { loadContestSettings, loadSettingsEditorState, saveSettingsEditorState } from "../src/settings.js";
 
-const defaults = { enabled: true, need: null, percentage: 20 };
-const fallbackSettings = { enabled: false, need: null, percentage: 20 };
-const globalSettings = { enabled: true, need: null, percentage: 12.5 };
-const contestSettings = { enabled: false, need: 7, percentage: null };
-const legacyKey = (id) => `qoj-ccpc-enhancer:contest:${id}`;
+const defaults = { enabled: true, need: null, percentage: 20, refreshIntervalSeconds: 60 };
+const fallbackSettings = { enabled: false, need: null, percentage: 20, refreshIntervalSeconds: 60 };
+const globalSettings = { enabled: true, need: null, percentage: 12.5, refreshIntervalSeconds: 30 };
+const contestSettings = { enabled: false, need: 7, percentage: null, refreshIntervalSeconds: 75 };
+const legacyKey = (id) => `qoj-ccpc-enhancer-test:contest:${id}`;
 
 function createStorage(entries = []) {
     const values = new Map(entries);
@@ -63,6 +63,20 @@ test("new contests follow enabled global defaults without writing storage", () =
     assert.equal(storage.values.size, 0);
 });
 
+test("test version does not read or overwrite the original version's settings", () => {
+    const originalStoreKey = "qoj-ccpc-enhancer:settings";
+    const originalLegacyKey = "qoj-ccpc-enhancer:contest:1";
+    const originalStore = JSON.stringify({ globalSettings: contestSettings, contests: {} });
+    const originalLegacy = JSON.stringify(contestSettings);
+    const storage = createStorage([[originalStoreKey, originalStore], [originalLegacyKey, originalLegacy]]);
+
+    assert.deepEqual(loadContestSettings(1), defaults);
+    assert.deepEqual(saveSettingsEditorState(1, { source: "global", globalSettings }), globalSettings);
+    assert.equal(storage.values.get(originalStoreKey), originalStore);
+    assert.equal(storage.values.get(originalLegacyKey), originalLegacy);
+    assert.equal(storage.writes[0].key, "qoj-ccpc-enhancer-test:settings");
+});
+
 test("legacy contest settings remain dedicated and keep the original record", () => {
     const legacy = JSON.stringify(contestSettings);
     const storage = createStorage([[legacyKey(1), legacy]]);
@@ -80,7 +94,46 @@ test("legacy contest settings remain dedicated and keep the original record", ()
 test("legacy settings missing percentage retain the previous 20 percent behavior", () => {
     createStorage([[legacyKey(1), JSON.stringify({ enabled: true, need: 50 })]]);
 
-    assert.deepEqual(loadContestSettings(1), { enabled: true, need: 50, percentage: 20 });
+    assert.deepEqual(loadContestSettings(1), { enabled: true, need: 50, percentage: 20, refreshIntervalSeconds: 60 });
+});
+
+test("legacy independent switches are ignored without changing the user's other settings", () => {
+    const oldSettings = { enabled: true, need: 7, percentage: 15, excludeUnofficial: false, onlyOwnUnofficial: false };
+    const storage = createStorage([["qoj-ccpc-enhancer-test:settings", JSON.stringify({ globalSettings: oldSettings, contests: {} })]]);
+
+    assert.deepEqual(loadContestSettings(1), { enabled: true, need: 7, percentage: 15, refreshIntervalSeconds: 60 });
+    saveSettingsEditorState(1, { source: "global" });
+    assert.deepEqual(JSON.parse(storage.values.get("qoj-ccpc-enhancer-test:settings")).globalSettings,
+        { enabled: true, need: 7, percentage: 15, refreshIntervalSeconds: 60 });
+});
+
+test("refresh interval is stored separately for global and contest settings", () => {
+    createStorage();
+    const global = { ...defaults, refreshIntervalSeconds: 90 };
+    const contest = { ...defaults, refreshIntervalSeconds: 15 };
+    saveSettingsEditorState(1, { source: "contest", globalSettings: global, contestSettings: contest });
+
+    assert.equal(loadContestSettings(1).refreshIntervalSeconds, 15);
+    assert.equal(loadContestSettings(2).refreshIntervalSeconds, 90);
+    assert.equal(saveSettingsEditorState(1, { source: "global" }).refreshIntervalSeconds, 90);
+    assert.equal(loadSettingsEditorState(1).contestSettings.refreshIntervalSeconds, 15);
+});
+
+test("invalid stored refresh intervals fall back to one minute", () => {
+    createStorage([["qoj-ccpc-enhancer-test:settings", JSON.stringify({
+        globalSettings: { enabled: true, need: null, percentage: 20, refreshIntervalSeconds: 0 },
+        contests: {},
+    })]]);
+    assert.equal(loadContestSettings(1).refreshIntervalSeconds, 60);
+});
+
+test("refresh interval accepts the safe timer boundaries", () => {
+    createStorage();
+    for (const seconds of [1, 2_147_483]) {
+        const settings = { ...defaults, refreshIntervalSeconds: seconds };
+        assert.equal(saveSettingsEditorState(1, { source: "global", globalSettings: settings }).refreshIntervalSeconds, seconds);
+        assert.equal(loadContestSettings(1).refreshIntervalSeconds, seconds);
+    }
 });
 
 test("global changes apply to new contests while legacy contests stay independent", () => {
@@ -137,7 +190,7 @@ test("unchanged global settings are read at save time instead of overwritten by 
 test("saving a different contest preserves existing dedicated settings", () => {
     createStorage();
     saveSettingsEditorState(1, { source: "contest", contestSettings });
-    const second = { enabled: true, need: 99, percentage: 100 };
+    const second = { enabled: true, need: 99, percentage: 100, refreshIntervalSeconds: 12 };
     saveSettingsEditorState(2, { source: "contest", contestSettings: second });
 
     assert.deepEqual(loadContestSettings(1), contestSettings);
@@ -158,7 +211,7 @@ test("switching a legacy contest to global keeps its dedicated snapshot availabl
 
 test("null reveal conditions stay disabled and do not mean inheritance", () => {
     createStorage();
-    const dedicated = { enabled: false, need: null, percentage: null };
+    const dedicated = { enabled: false, need: null, percentage: null, refreshIntervalSeconds: 60 };
     saveSettingsEditorState(1, { source: "contest", globalSettings, contestSettings: dedicated });
 
     assert.deepEqual(loadContestSettings(1), dedicated);
@@ -184,6 +237,11 @@ test("invalid source and parameter values never write storage", () => {
         { source: "global", globalSettings: { ...defaults, percentage: "20" } },
         { source: "global", globalSettings: { ...defaults, percentage: NaN } },
         { source: "global", globalSettings: { ...defaults, percentage: Infinity } },
+        { source: "global", globalSettings: { ...defaults, refreshIntervalSeconds: 0 } },
+        { source: "global", globalSettings: { ...defaults, refreshIntervalSeconds: -1 } },
+        { source: "global", globalSettings: { ...defaults, refreshIntervalSeconds: 1.5 } },
+        { source: "global", globalSettings: { ...defaults, refreshIntervalSeconds: "30" } },
+        { source: "global", globalSettings: { ...defaults, refreshIntervalSeconds: 2_147_484 } },
         { source: "contest", contestSettings: null },
     ];
 
@@ -201,8 +259,8 @@ test("write failure preserves both scopes and the selected source", () => {
     const before = new Map(storage.values);
     const changes = {
         source: "global",
-        globalSettings: { enabled: false, need: 2, percentage: 50 },
-        contestSettings: { enabled: true, need: null, percentage: null },
+        globalSettings: { enabled: false, need: 2, percentage: 50, refreshIntervalSeconds: 90 },
+        contestSettings: { enabled: true, need: null, percentage: null, refreshIntervalSeconds: 5 },
     };
     storage.failWrite = true;
 
@@ -282,11 +340,12 @@ test("missing global enabled uses the enabled default while legacy records keep 
     storage.values.set(storeKey, JSON.stringify(stored));
 
     assert.deepEqual(loadContestSettings(1), defaults);
-    assert.deepEqual(loadContestSettings(2), { enabled: false, need: 50, percentage: 20 });
+    assert.deepEqual(loadContestSettings(2), { enabled: false, need: 50, percentage: 20, refreshIntervalSeconds: 60 });
 
     delete stored.globalSettings;
     storage.values.set(storeKey, JSON.stringify(stored));
 
     assert.deepEqual(loadContestSettings(3), defaults);
-    assert.deepEqual(loadContestSettings(2), { enabled: false, need: 50, percentage: 20 });
+    assert.deepEqual(loadContestSettings(2), { enabled: false, need: 50, percentage: 20, refreshIntervalSeconds: 60 });
 });
+
